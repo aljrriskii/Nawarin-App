@@ -1,0 +1,17 @@
+﻿{
+  "expo": {
+    "name": "Nawarin.com",
+    "slug": "nawarin-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "nawarin",
+    "web": {
+      "output": "single",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router"
+    ]
+  }
+}
