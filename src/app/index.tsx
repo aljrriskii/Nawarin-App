@@ -1,6 +1,13 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
 import {
   Alert,
+  Animated,
   Image,
   Modal,
   Platform,
@@ -14,6 +21,9 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { supabase } from "../../lib/supabase";
+import { useRouter } from "expo-router";
+import { useFocusEffect } from "expo-router";
+import HalamanAuth, { useSesiAuth } from "./auth";
 
 type RiwayatTawar = {
   penawar: string;
@@ -90,7 +100,7 @@ function normalisasiBarang(row: Record<string, unknown>): BarangLelang {
 
   return {
     id: String(row.id ?? ""),
-    judul: String(row.judul ?? row.title ?? "Barang Lelang"),
+    judul: String(row.nama_barang ?? row.judul ?? row.title ?? "Barang Lelang"),
     deskripsi: String(row.deskripsi ?? row.description ?? ""),
     kategori,
     penjual: String(row.penjual ?? row.seller ?? "Penjual"),
@@ -101,7 +111,7 @@ function normalisasiBarang(row: Record<string, unknown>): BarangLelang {
       ? String(row.penawar_tertinggi)
       : row.highest_bidder
       ? String(row.highest_bidder)
-      : null,
+      : riwayat[0]?.penawar ?? null,
     kelipatan_min: Number(row.kelipatan_min ?? row.min_increment ?? 25000),
     berakhir_pada: expirationMentah || new Date(Date.now() + 86400000).toISOString(),
     riwayat,
@@ -110,11 +120,29 @@ function normalisasiBarang(row: Record<string, unknown>): BarangLelang {
 
 export default function HalamanUtama() {
   const [daftarBarang, setDaftarBarang] = useState<BarangLelang[]>([]);
-  const [memuat, setMemuat] = useState(true);
+  const [peranAktifIndex, setPeranAktifIndex] = useState<"pembeli" | "penjual">("pembeli");
+
+      const ambilPeranTersimpan = (u?: { user_metadata?: Record<string, unknown> } | null): "pembeli" | "penjual" => {
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        const lokal = String(window.localStorage.getItem("nawarin_peran_aktif") || "").toLowerCase().trim();
+        if (lokal === "penjual" || lokal === "seller") return "penjual";
+        if (lokal === "pembeli" || lokal === "buyer") return "pembeli";
+      } catch {}
+    }
+    const meta = u?.user_metadata ?? {};
+    const raw = String(meta.peran_aktif ?? meta.peran ?? meta.role ?? meta.mode_peran ?? "").toLowerCase().trim();
+    return raw === "penjual" || raw === "seller" ? "penjual" : "pembeli";
+  };
+
+  const sinkronPeranDariUser = (u: { user_metadata?: Record<string, unknown> } | null) => {
+    setPeranAktifIndex(ambilPeranTersimpan(u));
+  };
+const [memuat, setMemuat] = useState(true);
   const [pesan, setPesan] = useState("");
   const [sekarang, setSekarang] = useState(Date.now());
 
-  const [akunAktif, setAkunAktif] = useState("Aljir Riski");
+  const [akunAktif, setAkunAktif] = useState("User");
   const [cari, setCari] = useState("");
   const [kategoriAktif, setKategoriAktif] = useState("Semua");
 
@@ -134,40 +162,75 @@ export default function HalamanUtama() {
   const [nominalCustom, setNominalCustom] = useState("");
   const [konfirmasiHapusId, setKonfirmasiHapusId] = useState<string | null>(null);
 
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const router = useRouter();
 
-  const muatData = async () => {
-    try {
-      setMemuat(true);
-      const { data, error } = await supabase.from("nawarin").select("*");
+  const { user: sesiUser, namaUser: sesiNama, keluar: sesiKeluar } = useSesiAuth();
+  const [bukaHalamanAuth, setBukaHalamanAuth] = useState(false);
+  const [modeAuthAwal, setModeAuthAwal] = useState<"masuk" | "daftar">("masuk");
 
-      if (error) {
-        setPesan("Gagal memuat data lelang: " + error.message);
-        return;
+  useEffect(() => {
+    let aktif = true;
+    const muatPeran = async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (!aktif) return;
+        const u = data?.user ?? null;
+        sinkronPeranDariUser(u);
+      } catch {
+        // abaikan error jaringan sementara
       }
-
-      const terformat = (data ?? []).map((item) =>
-        normalisasiBarang(item as Record<string, unknown>)
-      );
-      setDaftarBarang(terformat);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setPesan("Kesalahan koneksi: " + msg);
-    } finally {
-      setMemuat(false);
+    };
+    muatPeran();
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === "nawarin_peran_aktif") {
+        muatPeran();
+      }
+    };
+    const onFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        muatPeran();
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", onFocus);
+      window.addEventListener("storage", onStorage);
     }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onFocus);
+    }
+    return () => {
+      aktif = false;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onFocus);
+      window.removeEventListener("storage", onStorage);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onFocus);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sesiUser) {
+      setAkunAktif(sesiNama || "User");
+      setBukaHalamanAuth(false);
+    } else {
+      setAkunAktif("User");
+    }
+  }, [sesiUser, sesiNama]);
+
+  const mintaLoginJikaPerlu = (mode: "masuk" | "daftar" = "masuk") => {
+    if (sesiUser) return true;
+    setModeAuthAwal(mode);
+    setBukaHalamanAuth(true);
+    setPesan(
+      mode === "daftar"
+        ? "Silakan daftar atau masuk akun terlebih dahulu untuk memasang barang."
+        : "Silakan masuk akun terlebih dahulu untuk menawar lelang."
+    );
+    return false;
   };
-
-  useEffect(() => {
-    muatData();
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSekarang(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   const kosongkanForm = () => {
     setEditId(null);
@@ -182,17 +245,10 @@ export default function HalamanUtama() {
 
   const pilihDanUploadFoto = async () => {
     try {
-      setPesan("");
-      const izin = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!izin.granted) {
-        setPesan("Izin akses galeri/file diperlukan untuk memilih foto.");
-        return;
-      }
-
       const hasil = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
-        quality: 0.7,
+        quality: 0.8,
       });
 
       if (hasil.canceled || !hasil.assets || hasil.assets.length === 0) return;
@@ -246,7 +302,40 @@ export default function HalamanUtama() {
     }
   };
 
+  useEffect(() => {
+    let aktif = true;
+
+    const muatBarang = async () => {
+      setMemuat(true);
+      const { data, error } = await supabase
+        .from("nawarin")
+        .select("*")
+        .order("id", { ascending: false });
+
+      if (!aktif) return;
+      if (error) {
+        setPesan("Gagal memuat daftar barang: " + error.message);
+      } else {
+        setDaftarBarang(
+          (data as Record<string, unknown>[] | null)?.map(normalisasiBarang) ?? []
+        );
+      }
+      setMemuat(false);
+    };
+
+    muatBarang();
+    return () => {
+      aktif = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setSekarang(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const bukaFormBaru = () => {
+    if (!mintaLoginJikaPerlu("masuk")) return;
     kosongkanForm();
     setTampilForm(true);
     setPesan("");
@@ -254,6 +343,7 @@ export default function HalamanUtama() {
   };
 
   const bukaFormEdit = (item: BarangLelang) => {
+    if (!mintaLoginJikaPerlu("masuk")) return;
     setEditId(item.id);
     setJudul(item.judul);
     setDeskripsi(item.deskripsi);
@@ -282,6 +372,8 @@ export default function HalamanUtama() {
     const jamAngka = Math.max(1, Number(durasiJam.replace(/\D/g, "")) || 24);
     const fotoFinal =
       fotoUrl.trim() || FOTO_DEFAULT[kategoriForm] || FOTO_DEFAULT.Lainnya;
+    const deskripsiFinal = deskripsi.trim() || "Barang lelang siap ditawar.";
+    const penjualFinal = akunAktif.trim() || "User";
 
     try {
       setMenyimpan(true);
@@ -296,9 +388,15 @@ export default function HalamanUtama() {
           : awalAngka;
 
         const payloadUpdate: Record<string, unknown> = {
-          title: judul.trim(),
-          price: hargaTertinggiBaru,
-          expiration: berakhirBaru,
+          nama_barang: judul.trim(),
+          kategori: kategoriForm,
+          deskripsi: deskripsiFinal,
+          foto_url: fotoFinal,
+          penjual: penjualFinal,
+          harga_awal: awalAngka,
+          harga_tertinggi: hargaTertinggiBaru,
+          kelipatan_min: kelipatanAngka,
+          berakhir_pada: berakhirBaru,
         };
 
         const { error } = await supabase
@@ -317,8 +415,9 @@ export default function HalamanUtama() {
               ? {
                   ...b,
                   judul: judul.trim(),
-                  deskripsi: deskripsi.trim() || b.deskripsi,
+                  deskripsi: deskripsiFinal,
                   kategori: kategoriForm,
+                  penjual: penjualFinal,
                   foto_url: fotoFinal,
                   harga_awal: awalAngka,
                   harga_tertinggi: hargaTertinggiBaru,
@@ -331,10 +430,16 @@ export default function HalamanUtama() {
         setPesan("Perubahan barang berhasil disimpan!");
       } else {
         const payloadInsert: Record<string, unknown> = {
-          title: judul.trim(),
-          price: awalAngka,
-          expiration: berakhirBaru,
-          history: [],
+          nama_barang: judul.trim(),
+          kategori: kategoriForm,
+          deskripsi: deskripsiFinal,
+          foto_url: fotoFinal,
+          penjual: penjualFinal,
+          harga_awal: awalAngka,
+          harga_tertinggi: awalAngka,
+          kelipatan_min: kelipatanAngka,
+          berakhir_pada: berakhirBaru,
+          riwayat: [],
         };
 
         const { data: inserted, error } = await supabase
@@ -351,9 +456,9 @@ export default function HalamanUtama() {
         const itemBaru = normalisasiBarang({
           ...(inserted as Record<string, unknown>),
           judul: judul.trim(),
-          deskripsi: deskripsi.trim() || "Barang lelang siap ditawar.",
+          deskripsi: deskripsiFinal,
           kategori: kategoriForm,
-          penjual: akunAktif.trim() || "Aljir Riski",
+          penjual: penjualFinal,
           foto_url: fotoFinal,
           harga_awal: awalAngka,
           harga_tertinggi: awalAngka,
@@ -376,7 +481,8 @@ export default function HalamanUtama() {
   };
 
   const ajukanTawaran = async (item: BarangLelang, nominalBaru: number) => {
-    const namaPenawar = akunAktif.trim() || "Aljir Riski";
+    if (!mintaLoginJikaPerlu("masuk")) return;
+    const namaPenawar = akunAktif.trim() || "User";
     const batasMinimal =
       item.penawar_tertinggi === null
         ? item.harga_awal
@@ -404,8 +510,9 @@ export default function HalamanUtama() {
       const { error } = await supabase
         .from("nawarin")
         .update({
-          price: nominalBaru,
-          history: riwayatTerbaru,
+          harga_tertinggi: nominalBaru,
+          penawar_tertinggi: namaPenawar,
+          riwayat: riwayatTerbaru,
         })
         .eq("id", item.id);
 
@@ -453,6 +560,7 @@ export default function HalamanUtama() {
   };
 
   const mintaHapus = (item: BarangLelang) => {
+    if (!mintaLoginJikaPerlu("masuk")) return;
     if (Platform.OS === "web") {
       setKonfirmasiHapusId(item.id);
       return;
@@ -469,12 +577,32 @@ export default function HalamanUtama() {
       const cocokKategori = kategoriAktif === "Semua" || b.kategori === kategoriAktif;
       const cocokCari =
         !q ||
-        b.judul.toLowerCase().includes(q) ||
-        b.penjual.toLowerCase().includes(q) ||
-        b.deskripsi.toLowerCase().includes(q);
+        String(b.judul ?? "").toLowerCase().includes(q) ||
+        String(b.penjual ?? "").toLowerCase().includes(q) ||
+        String(b.deskripsi ?? "").toLowerCase().includes(q);
       return cocokKategori && cocokCari;
     });
   }, [daftarBarang, cari, kategoriAktif]);
+
+  if (bukaHalamanAuth && !sesiUser) {
+    return (
+      <HalamanAuth
+        modeAwal={modeAuthAwal}
+        onMasukBerhasil={(userBaru) => {
+          const namaBaru = userBaru.user_metadata?.nama
+            ? String(userBaru.user_metadata.nama)
+            : sesiNama || "User";
+          setAkunAktif(namaBaru);
+          setBukaHalamanAuth(false);
+          setPesan("Berhasil masuk sebagai " + namaBaru + "!");
+        }}
+        onBatal={() => setBukaHalamanAuth(false)}
+      />
+    );
+  }
+
+  const labelUserTampil = sesiUser ? (akunAktif || "User") : "User";
+  const inisialUser = (sesiUser ? (akunAktif || "U") : "U").trim().charAt(0).toUpperCase() || "U";
 
   return (
     <SafeAreaView style={s.aman}>
@@ -489,19 +617,97 @@ export default function HalamanUtama() {
             <Text style={s.brand}>Nawarin.com</Text>
             <Text style={s.tagline}>Tawar Barang Apa Pun Secara Transparan</Text>
           </View>
-          <Pressable style={s.tombolPasang} onPress={bukaFormBaru}>
-            <Text style={s.teksTombol}>+ Pasang Barang</Text>
-          </Pressable>
+            {peranAktifIndex === "penjual" && (
+              <Pressable style={s.tombolPasang} onPress={bukaFormBaru}>
+                <Text style={s.teksTombol}>+ Pasang Barang</Text>
+              </Pressable>
+            )}
         </View>
 
-        <View style={s.kartuKontrol}>
-          <Text style={s.labelKecil}>Akun Aktif (Penjual / Penawar):</Text>
-          <TextInput
-            style={s.input}
-            value={akunAktif}
-            onChangeText={setAkunAktif}
-            placeholder="Nama akun aktif"
-          />
+        <View style={{ position: "relative", marginBottom: 14, zIndex: 20 }}>
+          <Pressable
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: "#ffffff",
+              borderWidth: 1,
+              borderColor: "#e2e8f0",
+              borderRadius: 16,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              gap: 12,
+            }}
+            onPress={() => router.push("/pengaturan")}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1 }}>
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  backgroundColor: sesiUser ? "#ea580c" : "#f1f5f9",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontSize: 16, fontWeight: "800", color: sesiUser ? "#ffffff" : "#475569" }}>
+                  {sesiUser ? inisialUser : "👤"}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Text style={{ fontSize: 15, fontWeight: "800", color: "#0f172a" }} numberOfLines={1}>
+                    {labelUserTampil}
+                  </Text>
+                  {sesiUser ? (
+                    <View style={{ backgroundColor: "#dcfce7", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 }}>
+                      <Text style={{ fontSize: 10, fontWeight: "700", color: "#15803d" }}>Aktif</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={{ fontSize: 12, color: "#64748b", marginTop: 1 }} numberOfLines={1}>
+                  {sesiUser ? (sesiUser.email || "Akun terhubung") : "Ketuk untuk masuk atau daftar"}
+                </Text>
+                  <View
+                    style={{
+                      alignSelf: "flex-start",
+                      marginTop: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: peranAktifIndex === "penjual" ? "#ffedd5" : "#e0f2fe",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: "700",
+                        color: peranAktifIndex === "penjual" ? "#c2410c" : "#0369a1",
+                      }}
+                    >
+                      {peranAktifIndex === "penjual" ? "Mode Penjual" : "Mode Pembeli"}
+                    </Text>
+                  </View>
+              </View>
+            </View>
+            <View
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                backgroundColor: "#f8fafc",
+                borderWidth: 1,
+                borderColor: "#e2e8f0",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ fontSize: 16, color: "#475569" }}>⚙</Text>
+            </View>
+          </Pressable>
+
+          
         </View>
 
         {pesan ? (
@@ -654,107 +860,75 @@ export default function HalamanUtama() {
         ) : barangTersaring.length === 0 ? (
           <Text style={s.infoTeks}>Tidak ada barang lelang yang cocok.</Text>
         ) : (
-          barangTersaring.map((item) => {
-            const nominalCepat =
-              item.penawar_tertinggi === null
-                ? item.harga_awal
-                : item.harga_tertinggi + item.kelipatan_min;
-            const sisa = formatSisaWaktu(item.berakhir_pada, sekarang);
-            const berakhir = sisa === "Berakhir";
-
-            return (
-              <View key={item.id} style={s.kartuBarang}>
-                <Image
-                  source={{ uri: item.foto_url }}
-                  style={s.gambarBarang}
-                  resizeMode="cover"
-                />
-
-                <View style={s.isiKartu}>
-                  <View style={s.barisMeta}>
-                    <View style={s.lencanaKategori}>
-                      <Text style={s.teksKategori}>{item.kategori}</Text>
-                    </View>
-                    <Text style={[s.sisaWaktu, berakhir && s.waktuHabis]}>
-                      Sisa: {sisa}
-                    </Text>
+          <View style={{ gap: 12, marginTop: 12 }}>
+            {barangTersaring.map((item) => {
+              const milikSendiri = Boolean(sesiUser && ((item as Record<string, unknown>).pemilik_id ?? (item as Record<string, unknown>).penjual_id ?? (item as Record<string, unknown>).user_id) && ((item as Record<string, unknown>).pemilik_id ?? (item as Record<string, unknown>).penjual_id ?? (item as Record<string, unknown>).user_id) === sesiUser.id);
+              const nominalCepat = Math.max(
+                item.harga_tertinggi + item.kelipatan_min,
+                item.harga_awal
+              );
+              return (
+                <View key={item.id} style={s.kartuBarang}>
+                  <Image
+                    source={{ uri: item.foto_url }}
+                    style={s.gambarBarang}
+                    resizeMode="cover"
+                  />
+                  <View style={s.lencanaKategori}>
+                    <Text style={s.teksKategori}>{item.kategori}</Text>
                   </View>
-
                   <Text style={s.judulBarang}>{item.judul}</Text>
-                  <Text style={s.penjualBarang}>Penjual: {item.penjual}</Text>
-                  <Text style={s.deskripsiBarang}>{item.deskripsi}</Text>
+                  <Text style={s.penjualBarang}>
+                    Penjual: {item.penjual} • {item.riwayat.length} tawaran
+                  </Text>
+                  <Text style={s.deskripsiBarang} numberOfLines={2}>
+                    {item.deskripsi}
+                  </Text>
+                  <Text style={[s.judulBarang, { color: "#ea580c", marginTop: 8 }]}>
+                    {formatRupiah(item.harga_tertinggi)}
+                  </Text>
+                  <Text style={s.penjualBarang}>
+                    Kelipatan min: {formatRupiah(item.kelipatan_min)}
+                  </Text>
 
-                  <View style={s.kotakHarga}>
-                    <Text style={s.labelHarga}>Tawaran Tertinggi Saat Ini</Text>
-                    <Text style={s.nilaiHarga}>{formatRupiah(item.harga_tertinggi)}</Text>
-                    <Text style={s.subHarga}>
-                      {item.penawar_tertinggi
-                        ? `Oleh: ${item.penawar_tertinggi}`
-                        : `Harga awal: ${formatRupiah(item.harga_awal)} (belum ada penawar)`}
-                    </Text>
-                  </View>
-
-                  <View style={s.barisAksi}>
+                  <View style={[s.baris, { marginTop: 10, flexWrap: "wrap", gap: 8 }]}>
                     <Pressable
-                      style={[s.tombolHijau, berakhir && { opacity: 0.5 }]}
-                      disabled={berakhir}
-                      onPress={() => ajukanTawaran(item, nominalCepat)}
+                      style={s.tombolHijau}
+                      onPress={() => setBarangDetail(item)}
                     >
-                      <Text style={s.teksTombol}>
-                        {berakhir ? "Lelang Selesai" : `Tawar ${formatRupiah(nominalCepat)}`}
-                      </Text>
+                      <Text style={s.teksTombol}>Detail & Lelang</Text>
                     </Pressable>
 
-                    <Pressable
-                      style={s.tombolOutline}
-                      onPress={() => {
-                        setNominalCustom(String(nominalCepat));
-                        setBarangDetail(item);
-                      }}
-                    >
-                      <Text style={s.teksOutline}>Detail & Riwayat</Text>
-                    </Pressable>
+                    {peranAktifIndex === "pembeli" && !milikSendiri && (
+                      <Pressable
+                        style={s.tombolPasang}
+                        onPress={() => ajukanTawaran(item, nominalCepat)}
+                      >
+                        <Text style={s.teksTombol}>Tawar {formatRupiah(nominalCepat)}</Text>
+                      </Pressable>
+                    )}
 
-                    <Pressable
-                      style={s.tombolBiru}
-                      onPress={() => bukaFormEdit(item)}
-                    >
-                      <Text style={s.teksTombol}>Ubah</Text>
-                    </Pressable>
-
-                    <Pressable
-                      style={s.tombolMerah}
-                      onPress={() => mintaHapus(item)}
-                    >
-                      <Text style={s.teksTombol}>Hapus</Text>
-                    </Pressable>
-                  </View>
-
-                  {konfirmasiHapusId === item.id ? (
-                    <View style={s.kotakKonfirmasi}>
-                      <Text style={s.teksKonfirmasi}>
-                        Yakin hapus "{item.judul}"?
-                      </Text>
-                      <View style={s.baris}>
+                    {peranAktifIndex === "penjual" && milikSendiri && (
+                      <>
                         <Pressable
-                          style={s.tombolMerah}
-                          onPress={() => hapusBarang(item.id)}
+                          style={[s.tombolPasang, { backgroundColor: "#334155" }]}
+                          onPress={() => bukaFormEdit(item)}
                         >
-                          <Text style={s.teksTombol}>Ya, Hapus</Text>
+                          <Text style={s.teksTombol}>Edit</Text>
                         </Pressable>
                         <Pressable
-                          style={[s.tombolUtama, s.tombolAbu]}
-                          onPress={() => setKonfirmasiHapusId(null)}
+                          style={[s.tombolPasang, { backgroundColor: "#dc2626" }]}
+                          onPress={() => mintaHapus(item)}
                         >
-                          <Text style={s.teksTombol}>Batal</Text>
+                          <Text style={s.teksTombol}>Hapus</Text>
                         </Pressable>
-                      </View>
-                    </View>
-                  ) : null}
+                      </>
+                    )}
+                  </View>
                 </View>
-              </View>
-            );
-          })
+              );
+            })}
+          </View>
         )}
       </ScrollView>
 
@@ -786,26 +960,29 @@ export default function HalamanUtama() {
                   </Text>
                 </View>
 
-                <Text style={s.labelKecil}>Tawar Nominal Bebas (Rp):</Text>
-                <View style={s.baris}>
-                  <TextInput
-                    style={[s.input, { flex: 1, marginBottom: 0 }]}
-                    keyboardType="numeric"
-                    value={nominalCustom}
-                    onChangeText={setNominalCustom}
-                    placeholder="Masukkan nominal tawaran"
-                  />
-                  <Pressable
-                    style={s.tombolHijau}
-                    onPress={() => {
-                      const angka = Number(nominalCustom.replace(/\D/g, "")) || 0;
-                      ajukanTawaran(barangDetail, angka);
-                    }}
-                  >
-                    <Text style={s.teksTombol}>Kirim</Text>
-                  </Pressable>
-                </View>
-
+                {peranAktifIndex === "pembeli" ? (
+                  <>
+                    <Text style={s.labelKecil}>Tawar Nominal Bebas (Rp):</Text>
+                    <View style={s.baris}>
+                      <TextInput
+                        style={[s.input, { flex: 1, marginBottom: 0 }]}
+                        keyboardType="numeric"
+                        value={nominalCustom}
+                        onChangeText={setNominalCustom}
+                        placeholder="Masukkan nominal tawaran"
+                      />
+                      <Pressable
+                        style={s.tombolHijau}
+                        onPress={() => {
+                          const angka = Number(nominalCustom.replace(/\D/g, "")) || 0;
+                          ajukanTawaran(barangDetail, angka);
+                        }}
+                      >
+                        <Text style={s.teksTombol}>Kirim</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                ) : null}
                 <Text style={[s.labelKecil, { marginTop: 14 }]}>
                   Riwayat Penawaran ({barangDetail.riwayat.length}):
                 </Text>
@@ -882,14 +1059,6 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 10,
-  },
-  kartuKontrol: {
-    backgroundColor: "#ffffff",
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    marginBottom: 12,
   },
   labelKecil: {
     fontSize: 12,
