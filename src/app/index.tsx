@@ -1,4 +1,4 @@
-﻿import {
+import {
   useEffect,
   useMemo,
   useRef,
@@ -7,7 +7,6 @@
 } from "react";
 import {
   Alert,
-  Animated,
   Image,
   Modal,
   Platform,
@@ -21,8 +20,7 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { supabase } from "../../lib/supabase";
-import { useRouter } from "expo-router";
-import { useFocusEffect } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import HalamanAuth, { useSesiAuth } from "./auth";
 
 type RiwayatTawar = {
@@ -56,6 +54,46 @@ const FOTO_DEFAULT: Record<string, string> = {
   Otomotif: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=600",
   Lainnya: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600",
 };
+
+type PeranPengguna = "pembeli" | "penjual" | "admin";
+
+const KEY_PERAN_LOKAL = "nawarin_peran_aktif";
+const KEY_SESI_ADMIN = "nawarin_sesi_admin";
+
+function normalisasiNilaiPeran(raw: unknown): PeranPengguna | null {
+  const val = String(raw ?? "").toLowerCase().trim();
+  if (val === "admin" || val === "administrator") return "admin";
+  if (val === "penjual" || val === "seller") return "penjual";
+  if (val === "pembeli" || val === "buyer") return "pembeli";
+  return null;
+}
+
+function bacaSesiAdminLokal(): boolean {
+  if (typeof window === "undefined" || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(KEY_SESI_ADMIN) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function tulisSesiAdminLokal(aktif: boolean) {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    if (aktif) {
+      window.localStorage.setItem(KEY_SESI_ADMIN, "1");
+      window.localStorage.setItem(KEY_PERAN_LOKAL, "admin");
+    } else {
+      window.localStorage.removeItem(KEY_SESI_ADMIN);
+    }
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: KEY_PERAN_LOKAL,
+        newValue: aktif ? "admin" : null,
+      })
+    );
+  } catch {}
+}
 
 function formatRupiah(angka: number) {
   return "Rp " + Number(angka || 0).toLocaleString("id-ID");
@@ -120,25 +158,46 @@ function normalisasiBarang(row: Record<string, unknown>): BarangLelang {
 
 export default function HalamanUtama() {
   const [daftarBarang, setDaftarBarang] = useState<BarangLelang[]>([]);
-  const [peranAktifIndex, setPeranAktifIndex] = useState<"pembeli" | "penjual">("pembeli");
+  const [isAdminLogin, setIsAdminLogin] = useState<boolean>(() => bacaSesiAdminLokal());
+  const [peranAktifIndex, setPeranAktifIndex] = useState<PeranPengguna>(() =>
+    bacaSesiAdminLokal() ? "admin" : "pembeli"
+  );
+  const [bukaModalMasuk, setBukaModalMasuk] = useState(false);
+  const [inputNamaAtauEmail, setInputNamaAtauEmail] = useState("");
+  const [inputSandi, setInputSandi] = useState("");
+  const [pesanMasuk, setPesanMasuk] = useState("");
+  const [sedangMasuk, setSedangMasuk] = useState(false);
 
-      const ambilPeranTersimpan = (u?: { user_metadata?: Record<string, unknown> } | null): "pembeli" | "penjual" => {
+  const ambilPeranTersimpan = (
+    u?: { user_metadata?: Record<string, unknown>; email?: string | null } | null
+  ): PeranPengguna => {
+    const emailUser = String(u?.email ?? "").toLowerCase().trim();
+    if (emailUser === "admin@nawarin.local" || emailUser === "admin@nawarin.com" || emailUser.startsWith("admin@")) {
+      return "admin";
+    }
+    if (bacaSesiAdminLokal()) return "admin";
     if (typeof window !== "undefined" && window.localStorage) {
       try {
-        const lokal = String(window.localStorage.getItem("nawarin_peran_aktif") || "").toLowerCase().trim();
-        if (lokal === "penjual" || lokal === "seller") return "penjual";
-        if (lokal === "pembeli" || lokal === "buyer") return "pembeli";
+        const lokal = normalisasiNilaiPeran(window.localStorage.getItem(KEY_PERAN_LOKAL));
+        if (lokal) return lokal;
       } catch {}
     }
     const meta = u?.user_metadata ?? {};
-    const raw = String(meta.peran_aktif ?? meta.peran ?? meta.role ?? meta.mode_peran ?? "").toLowerCase().trim();
-    return raw === "penjual" || raw === "seller" ? "penjual" : "pembeli";
+    const dariMeta =
+      normalisasiNilaiPeran(meta.peran_aktif) ??
+      normalisasiNilaiPeran(meta.peran) ??
+      normalisasiNilaiPeran(meta.role) ??
+      normalisasiNilaiPeran(meta.mode_peran);
+    return dariMeta ?? "pembeli";
   };
 
   const sinkronPeranDariUser = (u: { user_metadata?: Record<string, unknown> } | null) => {
+    const adminAktif = bacaSesiAdminLokal();
+    setIsAdminLogin(adminAktif);
     setPeranAktifIndex(ambilPeranTersimpan(u));
   };
-const [memuat, setMemuat] = useState(true);
+
+  const [memuat, setMemuat] = useState(true);
   const [pesan, setPesan] = useState("");
   const [sekarang, setSekarang] = useState(Date.now());
 
@@ -183,7 +242,7 @@ const [memuat, setMemuat] = useState(true);
     };
     muatPeran();
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === "nawarin_peran_aktif") {
+      if (!e.key || e.key === "nawarin_peran_aktif" || e.key === KEY_SESI_ADMIN) {
         muatPeran();
       }
     };
@@ -203,7 +262,7 @@ const [memuat, setMemuat] = useState(true);
       aktif = false;
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", onFocus);
-      window.removeEventListener("storage", onStorage);
+        window.removeEventListener("storage", onStorage);
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onFocus);
@@ -211,24 +270,110 @@ const [memuat, setMemuat] = useState(true);
     };
   }, []);
 
+  useFocusEffect(() => {
+    sinkronPeranDariUser(sesiUser);
+  });
+
   useEffect(() => {
+    if (bacaSesiAdminLokal()) {
+      setIsAdminLogin(true);
+      setPeranAktifIndex("admin");
+      setAkunAktif("admin");
+      setBukaHalamanAuth(false);
+      return;
+    }
     if (sesiUser) {
       setAkunAktif(sesiNama || "User");
       setBukaHalamanAuth(false);
+      const peranTerdeteksi = ambilPeranTersimpan(sesiUser);
+      setPeranAktifIndex(peranTerdeteksi);
+      if (peranTerdeteksi === "admin") setIsAdminLogin(true);
     } else {
       setAkunAktif("User");
     }
   }, [sesiUser, sesiNama]);
 
+  const terautentikasi = Boolean(sesiUser || isAdminLogin);
+
+  const prosesMasukBiasa = async () => {
+    const namaTrim = inputNamaAtauEmail.trim();
+    const sandiTrim = inputSandi;
+
+    if (!namaTrim || !sandiTrim) {
+      setPesanMasuk("Nama/email dan password wajib diisi.");
+      return;
+    }
+
+    try {
+      setSedangMasuk(true);
+      setPesanMasuk("");
+
+      if (namaTrim.toLowerCase() === "admin" && sandiTrim === "admin123") {
+        tulisSesiAdminLokal(true);
+        setIsAdminLogin(true);
+        setAkunAktif("admin");
+        setPeranAktifIndex("admin");
+        setBukaModalMasuk(false);
+        setInputNamaAtauEmail("");
+        setInputSandi("");
+        setPesan("Berhasil masuk sebagai Admin (akses penuh ubah & hapus semua barang).");
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: namaTrim,
+        password: sandiTrim,
+      });
+
+      if (error) {
+        setPesanMasuk(
+          namaTrim.toLowerCase() === "admin"
+            ? "Password admin salah (gunakan admin123)."
+            : "Gagal masuk: " + error.message
+        );
+        return;
+      }
+
+      tulisSesiAdminLokal(false);
+      setIsAdminLogin(false);
+      const namaUserBaru = data.user?.user_metadata?.nama
+        ? String(data.user.user_metadata.nama)
+        : data.user?.email?.split("@")[0] || "User";
+      setAkunAktif(namaUserBaru);
+      sinkronPeranDariUser(data.user ?? null);
+      setBukaModalMasuk(false);
+      setInputNamaAtauEmail("");
+      setInputSandi("");
+      setPesan("Berhasil masuk sebagai " + namaUserBaru + "!");
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setPesanMasuk("Terjadi kesalahan saat masuk: " + msg);
+    } finally {
+      setSedangMasuk(false);
+    }
+  };
+
+  const keluarSemuaSesi = async () => {
+    tulisSesiAdminLokal(false);
+    setIsAdminLogin(false);
+    setPeranAktifIndex("pembeli");
+    setAkunAktif("User");
+    try {
+      await sesiKeluar?.();
+    } catch {}
+    setPesan("Anda telah keluar dari akun.");
+  };
+
   const mintaLoginJikaPerlu = (mode: "masuk" | "daftar" = "masuk") => {
-    if (sesiUser) return true;
-    setModeAuthAwal(mode);
-    setBukaHalamanAuth(true);
-    setPesan(
-      mode === "daftar"
-        ? "Silakan daftar atau masuk akun terlebih dahulu untuk memasang barang."
-        : "Silakan masuk akun terlebih dahulu untuk menawar lelang."
-    );
+    if (terautentikasi || sesiUser) return true;
+    if (mode === "daftar") {
+      setModeAuthAwal("daftar");
+      setBukaHalamanAuth(true);
+      setPesan("Silakan daftar atau masuk akun terlebih dahulu untuk memasang barang.");
+    } else {
+      setPesanMasuk("");
+      setBukaModalMasuk(true);
+    }
     return false;
   };
 
@@ -543,18 +688,52 @@ const [memuat, setMemuat] = useState(true);
   const hapusBarang = async (id: string) => {
     try {
       setPesan("");
-      const { error } = await supabase.from("nawarin").delete().eq("id", id);
+      const idBersih = String(id ?? "").trim();
+      if (!idBersih) {
+        setPesan("Gagal menghapus barang: ID barang tidak valid.");
+        return;
+      }
+
+      const targetItem = daftarBarang.find((b) => String(b.id) === idBersih) ?? null;
+      const filterId = /^\d+$/.test(idBersih) ? Number(idBersih) : idBersih;
+
+      const { data: terhapus, error } = await supabase
+        .from("nawarin")
+        .delete()
+        .eq("id", filterId)
+        .select("id");
+
       if (error) {
+        setKonfirmasiHapusId(null);
         setPesan("Gagal menghapus barang: " + error.message);
         return;
       }
 
+      if (!terhapus || terhapus.length === 0) {
+        setKonfirmasiHapusId(null);
+        setPesan(
+          "Barang tidak terhapus dari database. Pastikan RLS policy DELETE aktif pada tabel 'nawarin' di Supabase."
+        );
+        return;
+      }
+
+      const urlFoto = String(targetItem?.foto_url ?? "").trim();
+      if (urlFoto.includes("/storage/v1/object/public/foto-nawarin/")) {
+        const pathStorage = decodeURIComponent(
+          urlFoto.split("/storage/v1/object/public/foto-nawarin/")[1].split("?")[0]
+        );
+        if (pathStorage) {
+          await supabase.storage.from("foto-nawarin").remove([pathStorage]);
+        }
+      }
+
       setKonfirmasiHapusId(null);
-      if (barangDetail?.id === id) setBarangDetail(null);
-      setDaftarBarang((prev) => prev.filter((b) => b.id !== id));
-      setPesan("Barang lelang telah dihapus.");
+      if (barangDetail?.id === idBersih) setBarangDetail(null);
+      setDaftarBarang((prev) => prev.filter((b) => String(b.id) !== idBersih));
+      setPesan("Barang dan gambarnya berhasil dihapus.");
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
+      setKonfirmasiHapusId(null);
       setPesan("Kesalahan saat menghapus: " + msg);
     }
   };
@@ -584,7 +763,7 @@ const [memuat, setMemuat] = useState(true);
     });
   }, [daftarBarang, cari, kategoriAktif]);
 
-  if (bukaHalamanAuth && !sesiUser) {
+  if (bukaHalamanAuth && !sesiUser && !isAdminLogin) {
     return (
       <HalamanAuth
         modeAwal={modeAuthAwal}
@@ -601,8 +780,19 @@ const [memuat, setMemuat] = useState(true);
     );
   }
 
-  const labelUserTampil = sesiUser ? (akunAktif || "User") : "User";
-  const inisialUser = (sesiUser ? (akunAktif || "U") : "U").trim().charAt(0).toUpperCase() || "U";
+  const labelUserTampil = isAdminLogin ? "admin" : sesiUser ? (akunAktif || "User") : "User";
+  const inisialUser =
+    (isAdminLogin ? "A" : sesiUser ? (akunAktif || "U") : "U")
+      .trim()
+      .charAt(0)
+      .toUpperCase() || "U";
+  const bisaPasangBarang = peranAktifIndex === "penjual" || peranAktifIndex === "admin";
+  const labelPeranTampil =
+    peranAktifIndex === "admin"
+      ? "Mode Admin"
+      : peranAktifIndex === "penjual"
+      ? "Mode Penjual"
+      : "Mode Pembeli";
 
   return (
     <SafeAreaView style={s.aman}>
@@ -617,11 +807,28 @@ const [memuat, setMemuat] = useState(true);
             <Text style={s.brand}>Nawarin.com</Text>
             <Text style={s.tagline}>Tawar Barang Apa Pun Secara Transparan</Text>
           </View>
-            {peranAktifIndex === "penjual" && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {bisaPasangBarang && (
               <Pressable style={s.tombolPasang} onPress={bukaFormBaru}>
                 <Text style={s.teksTombol}>+ Pasang Barang</Text>
               </Pressable>
             )}
+            {!terautentikasi ? (
+              <Pressable
+                style={s.tombolMasukHeader}
+                onPress={() => {
+                  setPesanMasuk("");
+                  setBukaModalMasuk(true);
+                }}
+              >
+                <Text style={s.teksTombol}>Masuk</Text>
+              </Pressable>
+            ) : (
+              <Pressable style={s.tombolKeluarHeader} onPress={keluarSemuaSesi}>
+                <Text style={s.teksTombol}>Keluar</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
 
         <View style={{ position: "relative", marginBottom: 14, zIndex: 20 }}>
@@ -646,13 +853,13 @@ const [memuat, setMemuat] = useState(true);
                   width: 40,
                   height: 40,
                   borderRadius: 20,
-                  backgroundColor: sesiUser ? "#ea580c" : "#f1f5f9",
+                  backgroundColor: terautentikasi ? "#ea580c" : "#f1f5f9",
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <Text style={{ fontSize: 16, fontWeight: "800", color: sesiUser ? "#ffffff" : "#475569" }}>
-                  {sesiUser ? inisialUser : "👤"}
+                <Text style={{ fontSize: 16, fontWeight: "800", color: terautentikasi ? "#ffffff" : "#475569" }}>
+                  {terautentikasi ? inisialUser : "👤"}
                 </Text>
               </View>
               <View style={{ flex: 1 }}>
@@ -660,35 +867,39 @@ const [memuat, setMemuat] = useState(true);
                   <Text style={{ fontSize: 15, fontWeight: "800", color: "#0f172a" }} numberOfLines={1}>
                     {labelUserTampil}
                   </Text>
-                  {sesiUser ? (
+                  {terautentikasi ? (
                     <View style={{ backgroundColor: "#dcfce7", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 }}>
                       <Text style={{ fontSize: 10, fontWeight: "700", color: "#15803d" }}>Aktif</Text>
                     </View>
                   ) : null}
                 </View>
                 <Text style={{ fontSize: 12, color: "#64748b", marginTop: 1 }} numberOfLines={1}>
-                  {sesiUser ? (sesiUser.email || "Akun terhubung") : "Ketuk untuk masuk atau daftar"}
+                  {isAdminLogin
+                    ? "admin@nawarin.local"
+                    : sesiUser
+                    ? sesiUser.email || "Akun terhubung"
+                    : "Ketuk untuk masuk atau daftar"}
                 </Text>
-                  <View
+                <View
+                  style={{
+                    alignSelf: "flex-start",
+                    marginTop: 6,
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 999,
+                    backgroundColor: peranAktifIndex === "penjual" || peranAktifIndex === "admin" ? "#ffedd5" : "#e0f2fe",
+                  }}
+                >
+                  <Text
                     style={{
-                      alignSelf: "flex-start",
-                      marginTop: 6,
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                      borderRadius: 999,
-                      backgroundColor: peranAktifIndex === "penjual" ? "#ffedd5" : "#e0f2fe",
+                      fontSize: 11,
+                      fontWeight: "700",
+                      color: peranAktifIndex === "penjual" || peranAktifIndex === "admin" ? "#c2410c" : "#0369a1",
                     }}
                   >
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: "700",
-                        color: peranAktifIndex === "penjual" ? "#c2410c" : "#0369a1",
-                      }}
-                    >
-                      {peranAktifIndex === "penjual" ? "Mode Penjual" : "Mode Pembeli"}
-                    </Text>
-                  </View>
+                    {labelPeranTampil}
+                  </Text>
+                </View>
               </View>
             </View>
             <View
@@ -706,8 +917,6 @@ const [memuat, setMemuat] = useState(true);
               <Text style={{ fontSize: 16, color: "#475569" }}>⚙</Text>
             </View>
           </Pressable>
-
-          
         </View>
 
         {pesan ? (
@@ -860,13 +1069,24 @@ const [memuat, setMemuat] = useState(true);
         ) : barangTersaring.length === 0 ? (
           <Text style={s.infoTeks}>Tidak ada barang lelang yang cocok.</Text>
         ) : (
-          <View style={{ gap: 12, marginTop: 12 }}>
+          <View style={{ gap: 14 }}>
             {barangTersaring.map((item) => {
-              const milikSendiri = Boolean(sesiUser && ((item as Record<string, unknown>).pemilik_id ?? (item as Record<string, unknown>).penjual_id ?? (item as Record<string, unknown>).user_id) && ((item as Record<string, unknown>).pemilik_id ?? (item as Record<string, unknown>).penjual_id ?? (item as Record<string, unknown>).user_id) === sesiUser.id);
+              const milikSendiri = Boolean(
+                sesiUser &&
+                  ((item as Record<string, unknown>).pemilik_id ??
+                    (item as Record<string, unknown>).penjual_id ??
+                    (item as Record<string, unknown>).user_id) &&
+                  ((item as Record<string, unknown>).pemilik_id ??
+                    (item as Record<string, unknown>).penjual_id ??
+                    (item as Record<string, unknown>).user_id) === sesiUser.id
+              );
               const nominalCepat = Math.max(
                 item.harga_tertinggi + item.kelipatan_min,
                 item.harga_awal
               );
+              const sisaLabel = formatSisaWaktu(item.berakhir_pada, sekarang);
+              const isBerakhir = sisaLabel === "Berakhir";
+
               return (
                 <View key={item.id} style={s.kartuBarang}>
                   <Image
@@ -874,56 +1094,75 @@ const [memuat, setMemuat] = useState(true);
                     style={s.gambarBarang}
                     resizeMode="cover"
                   />
-                  <View style={s.lencanaKategori}>
-                    <Text style={s.teksKategori}>{item.kategori}</Text>
-                  </View>
-                  <Text style={s.judulBarang}>{item.judul}</Text>
-                  <Text style={s.penjualBarang}>
-                    Penjual: {item.penjual} • {item.riwayat.length} tawaran
-                  </Text>
-                  <Text style={s.deskripsiBarang} numberOfLines={2}>
-                    {item.deskripsi}
-                  </Text>
-                  <Text style={[s.judulBarang, { color: "#ea580c", marginTop: 8 }]}>
-                    {formatRupiah(item.harga_tertinggi)}
-                  </Text>
-                  <Text style={s.penjualBarang}>
-                    Kelipatan min: {formatRupiah(item.kelipatan_min)}
-                  </Text>
 
-                  <View style={[s.baris, { marginTop: 10, flexWrap: "wrap", gap: 8 }]}>
-                    <Pressable
-                      style={s.tombolHijau}
-                      onPress={() => setBarangDetail(item)}
-                    >
-                      <Text style={s.teksTombol}>Detail & Lelang</Text>
-                    </Pressable>
+                  <View style={s.isiKartu}>
+                    <View style={s.barisMeta}>
+                      <View style={s.lencanaKategori}>
+                        <Text style={s.teksKategori}>{item.kategori}</Text>
+                      </View>
+                      <View style={[s.lencanaWaktu, isBerakhir && s.lencanaWaktuHabis]}>
+                        <Text style={[s.sisaWaktu, isBerakhir && s.waktuHabis]}>
+                          {isBerakhir ? "Berakhir" : `Sisa: ${sisaLabel}`}
+                        </Text>
+                      </View>
+                    </View>
 
-                    {peranAktifIndex === "pembeli" && !milikSendiri && (
+                    <Text style={s.judulBarang}>{item.judul}</Text>
+                    <Text style={s.penjualBarang}>
+                      Penjual: {item.penjual} • {item.riwayat.length} tawaran
+                    </Text>
+                    <Text style={s.deskripsiBarang} numberOfLines={2}>
+                      {item.deskripsi}
+                    </Text>
+
+                    <View style={s.kotakHarga}>
+                      <Text style={s.labelHarga}>Tawaran Tertinggi Saat Ini</Text>
+                      <Text style={s.nilaiHarga}>
+                        {formatRupiah(item.harga_tertinggi)}
+                      </Text>
+                      <Text style={s.subHarga}>
+                        {item.penawar_tertinggi
+                          ? `Oleh: ${item.penawar_tertinggi} • Kelipatan min: ${formatRupiah(item.kelipatan_min)}`
+                          : `Harga awal: ${formatRupiah(item.harga_awal)} (belum ada penawar)`}
+                      </Text>
+                    </View>
+
+                    <View style={s.barisAksi}>
+                      {peranAktifIndex === "pembeli" && !milikSendiri && (
+                        <Pressable
+                          style={s.tombolHijau}
+                          onPress={() => ajukanTawaran(item, nominalCepat)}
+                        >
+                          <Text style={s.teksTombol}>Tawar +{formatRupiah(item.kelipatan_min)}</Text>
+                        </Pressable>
+                      )}
+
                       <Pressable
-                        style={s.tombolPasang}
-                        onPress={() => ajukanTawaran(item, nominalCepat)}
+                        style={s.tombolOutline}
+                        onPress={() => setBarangDetail(item)}
                       >
-                        <Text style={s.teksTombol}>Tawar {formatRupiah(nominalCepat)}</Text>
+                        <Text style={s.teksOutline}>Detail & Riwayat</Text>
                       </Pressable>
-                    )}
 
-                    {peranAktifIndex === "penjual" && milikSendiri && (
-                      <>
-                        <Pressable
-                          style={[s.tombolPasang, { backgroundColor: "#334155" }]}
-                          onPress={() => bukaFormEdit(item)}
-                        >
-                          <Text style={s.teksTombol}>Edit</Text>
-                        </Pressable>
-                        <Pressable
-                          style={[s.tombolPasang, { backgroundColor: "#dc2626" }]}
-                          onPress={() => mintaHapus(item)}
-                        >
-                          <Text style={s.teksTombol}>Hapus</Text>
-                        </Pressable>
-                      </>
-                    )}
+                      {(peranAktifIndex === "admin" || isAdminLogin || (peranAktifIndex === "penjual" && milikSendiri)) && (
+                        <>
+                          <Pressable
+                            style={s.tombolBiru}
+                            onPress={() => bukaFormEdit(item)}
+                          >
+                            <Text style={s.teksTombol}>Ubah</Text>
+                          </Pressable>
+                          <Pressable
+                            style={s.tombolMerah}
+                            onPress={() => mintaHapus(item)}
+                          >
+                            <Text style={s.teksTombol}>Hapus</Text>
+                          </Pressable>
+                        </>
+                      )}
+                    </View>
+
+                    
                   </View>
                 </View>
               );
@@ -931,6 +1170,64 @@ const [memuat, setMemuat] = useState(true);
           </View>
         )}
       </ScrollView>
+
+      <Modal
+        visible={bukaModalMasuk}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setBukaModalMasuk(false)}
+      >
+        <View style={s.latarModal}>
+          <View style={s.kotakModal}>
+            <Text style={s.judulModal}>Masuk ke Nawarin.com</Text>
+            <Text style={[s.penjualBarang, { marginBottom: 12 }]}>
+              Masukkan nama/email dan password akunmu.
+            </Text>
+
+            {pesanMasuk ? (
+              <View style={s.kotakPesan}>
+                <Text style={s.teksPesan}>{pesanMasuk}</Text>
+              </View>
+            ) : null}
+
+            <Text style={s.labelKecil}>Nama / Email</Text>
+            <TextInput
+              style={s.input}
+              placeholder="Contoh: admin atau email@contoh.com"
+              autoCapitalize="none"
+              value={inputNamaAtauEmail}
+              onChangeText={setInputNamaAtauEmail}
+            />
+
+            <Text style={s.labelKecil}>Password</Text>
+            <TextInput
+              style={s.input}
+              placeholder="Masukkan password"
+              secureTextEntry
+              value={inputSandi}
+              onChangeText={setInputSandi}
+            />
+
+            <View style={[s.baris, { marginTop: 4 }]}>
+              <Pressable
+                style={[s.tombolUtama, { flex: 1 }, sedangMasuk && { opacity: 0.65 }]}
+                onPress={prosesMasukBiasa}
+                disabled={sedangMasuk}
+              >
+                <Text style={s.teksTombol}>
+                  {sedangMasuk ? "Memproses..." : "Masuk"}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[s.tombolUtama, s.tombolAbu]}
+                onPress={() => setBukaModalMasuk(false)}
+              >
+                <Text style={s.teksTombol}>Batal</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={barangDetail !== null}
@@ -951,7 +1248,7 @@ const [memuat, setMemuat] = useState(true);
                 </Text>
 
                 <View style={s.kotakHarga}>
-                  <Text style={s.labelHarga}>Harga Tertinggi</Text>
+                  <Text style={s.labelHarga}>Tawaran Tertinggi Saat Ini</Text>
                   <Text style={s.nilaiHarga}>
                     {formatRupiah(barangDetail.harga_tertinggi)}
                   </Text>
@@ -962,7 +1259,7 @@ const [memuat, setMemuat] = useState(true);
 
                 {peranAktifIndex === "pembeli" ? (
                   <>
-                    <Text style={s.labelKecil}>Tawar Nominal Bebas (Rp):</Text>
+                    <Text style={[s.labelKecil, { marginTop: 12 }]}>Tawar Nominal Bebas (Rp):</Text>
                     <View style={s.baris}>
                       <TextInput
                         style={[s.input, { flex: 1, marginBottom: 0 }]}
@@ -983,6 +1280,7 @@ const [memuat, setMemuat] = useState(true);
                     </View>
                   </>
                 ) : null}
+
                 <Text style={[s.labelKecil, { marginTop: 14 }]}>
                   Riwayat Penawaran ({barangDetail.riwayat.length}):
                 </Text>
@@ -1008,6 +1306,44 @@ const [memuat, setMemuat] = useState(true);
                 </Pressable>
               </ScrollView>
             ) : null}
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={konfirmasiHapusId !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setKonfirmasiHapusId(null)}
+      >
+        <View style={s.latarModal}>
+          <View style={s.kotakModal}>
+            <Text style={s.judulModal}>Konfirmasi Hapus Barang</Text>
+            <Text style={[s.deskripsiBarang, { marginTop: 8 }]}>
+              Yakin ingin menghapus "
+              {daftarBarang.find((b) => String(b.id) === String(konfirmasiHapusId))?.judul ??
+                "barang ini"}
+              "? Tindakan ini akan menghapus data dari daftar lelang.
+            </Text>
+
+            <View style={[s.baris, { marginTop: 16, justifyContent: "flex-end" }]}>
+              <Pressable
+                style={s.tombolOutline}
+                onPress={() => setKonfirmasiHapusId(null)}
+              >
+                <Text style={s.teksOutline}>Batal</Text>
+              </Pressable>
+              <Pressable
+                style={s.tombolMerah}
+                onPress={() => {
+                  if (konfirmasiHapusId !== null) {
+                    void hapusBarang(String(konfirmasiHapusId));
+                  }
+                }}
+              >
+                <Text style={s.teksTombol}>Ya, Hapus</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -1044,20 +1380,33 @@ const s = StyleSheet.create({
     flex: 1,
   },
   brand: {
-    fontSize: 26,
+    fontSize: 20,
     fontWeight: "800",
     color: "#ea580c",
-    lineHeight: 32,
+    lineHeight: 25,
   },
   tagline: {
-    fontSize: 12,
+    fontSize: 11,
     color: "#64748b",
     marginTop: 2,
+    lineHeight: 15,
   },
   tombolPasang: {
     backgroundColor: "#ea580c",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  tombolMasukHeader: {
+    backgroundColor: "#0f172a",
     paddingHorizontal: 14,
     paddingVertical: 10,
+    borderRadius: 10,
+  },
+  tombolKeluarHeader: {
+    backgroundColor: "#475569",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     borderRadius: 10,
   },
   labelKecil: {
@@ -1150,7 +1499,7 @@ const s = StyleSheet.create({
   teksTombol: {
     color: "#ffffff",
     fontWeight: "700",
-    fontSize: 13,
+    fontSize: 12,
   },
   infoTeks: {
     textAlign: "center",
@@ -1164,20 +1513,20 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#e2e8f0",
     overflow: "hidden",
-    marginBottom: 16,
   },
   gambarBarang: {
     width: "100%",
-    height: 195,
+    height: 210,
     backgroundColor: "#e2e8f0",
   },
   isiKartu: {
-    padding: 14,
+    padding: 16,
   },
   barisMeta: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
     marginBottom: 8,
   },
   lencanaKategori: {
@@ -1191,8 +1540,17 @@ const s = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
+  lencanaWaktu: {
+    backgroundColor: "#dcfce7",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  lencanaWaktuHabis: {
+    backgroundColor: "#fee2e2",
+  },
   sisaWaktu: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700",
     color: "#15803d",
   },
@@ -1242,6 +1600,7 @@ const s = StyleSheet.create({
   barisAksi: {
     flexDirection: "row",
     flexWrap: "wrap",
+    alignItems: "center",
     gap: 8,
     marginTop: 12,
   },
