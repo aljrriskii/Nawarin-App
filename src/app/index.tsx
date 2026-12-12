@@ -1347,6 +1347,16 @@ export default function HalamanUtama() {
           </View>
         </View>
       </Modal>
+
+      {Platform.OS === "web" ? (
+        <style dangerouslySetInnerHTML={{ __html: `
+          img {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
+          }
+        ` }} />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1516,8 +1526,8 @@ const s = StyleSheet.create({
   },
   gambarBarang: {
     width: "100%",
-    height: 210,
-    backgroundColor: "#e2e8f0",
+    height: 280,
+    backgroundColor: "#f8fafc",
   },
   isiKartu: {
     padding: 16,
