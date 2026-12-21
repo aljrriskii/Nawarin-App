@@ -63,6 +63,8 @@ export default function HalamanPengaturan() {
   const [passwordLogin, setPasswordLogin] = useState("");
   const [sedangLogin, setSedangLogin] = useState(false);
   const [pesanLogin, setPesanLogin] = useState("");
+  const [modeAuth, setModeAuth] = useState<"masuk" | "daftar">("masuk");
+  const [namaDaftar, setNamaDaftar] = useState("");
   const [peranAktif, setPeranAktif] = useState<"pembeli" | "penjual">("pembeli");
   const [sedangSwap, setSedangSwap] = useState(false);
   const [pesanSwap, setPesanSwap] = useState("");
@@ -414,6 +416,40 @@ export default function HalamanPengaturan() {
     }
   };
 
+
+  const daftarDenganEmail = async () => {
+    if (!emailLogin.trim() || !passwordLogin) {
+      setPesanLogin("Isi email dan password terlebih dahulu.");
+      return;
+    }
+    setSedangLogin(true);
+    setPesanLogin("");
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email: emailLogin.trim().toLowerCase(),
+        password: passwordLogin,
+        options: {
+          data: {
+            nama: namaDaftar.trim() || emailLogin.trim().split("@")[0],
+            full_name: namaDaftar.trim() || emailLogin.trim().split("@")[0],
+          },
+        },
+      });
+      if (error) {
+        setPesanLogin("Gagal daftar: " + error.message);
+        return;
+      }
+      if (!data.session) {
+        setPesanLogin("Pendaftaran berhasil. Cek email untuk verifikasi lalu masuk.");
+        setModeAuth("masuk");
+      }
+    } catch (e) {
+      setPesanLogin("Terjadi kesalahan: " + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setSedangLogin(false);
+    }
+  };
+
   const keluarAkun = async () => {
     await supabase.auth.signOut();
     router.replace("/");
@@ -663,7 +699,7 @@ export default function HalamanPengaturan() {
           </View>
 
           {/* Bagian Saldo Akun */}
-          {menuAktif === "saldo" && (
+          {sesi && menuAktif === "saldo" && (
             <View style={s.card}>
               <Text style={s.cardTitle}>Kelola Saldo Akun</Text>
               <Text style={s.cardDesc}>
