@@ -592,10 +592,39 @@ export default function HalamanPengaturan() {
 
           {!sesi && !memuat ? (
             <View style={s.card}>
-              <Text style={s.cardTitle}>Masuk Akun Nawarin</Text>
-              <Text style={s.cardDesc}>
-                Masuk dengan akun Google atau email & password agar saldo dan peran tersimpan ke akunmu.
+              <Text style={s.cardTitle}>
+                {modeAuth === "daftar" ? "Daftar Akun Nawarin" : "Masuk Akun Nawarin"}
               </Text>
+              <Text style={s.cardDesc}>
+                {modeAuth === "daftar"
+                  ? "Buat akun baru dengan email & password atau lanjut lewat Google."
+                  : "Masuk dengan akun Google atau email & password agar saldo dan peran tersimpan ke akunmu."}
+              </Text>
+
+              <View style={[s.navRow, { marginTop: 8, marginBottom: 10 }]}>
+                <Pressable
+                  style={[s.navPill, modeAuth === "masuk" && s.navPillActive]}
+                  onPress={() => {
+                    setModeAuth("masuk");
+                    setPesanLogin("");
+                  }}
+                >
+                  <Text style={[s.navPillText, modeAuth === "masuk" && s.navPillTextActive]}>
+                    Masuk
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[s.navPill, modeAuth === "daftar" && s.navPillActive]}
+                  onPress={() => {
+                    setModeAuth("daftar");
+                    setPesanLogin("");
+                  }}
+                >
+                  <Text style={[s.navPillText, modeAuth === "daftar" && s.navPillTextActive]}>
+                    Daftar Akun
+                  </Text>
+                </Pressable>
+              </View>
 
               <Pressable
                 style={({ pressed }) => [
@@ -612,6 +641,18 @@ export default function HalamanPengaturan() {
               </Pressable>
 
               <View style={{ marginTop: 14, gap: 10 }}>
+                {modeAuth === "daftar" ? (
+                  <View>
+                    <Text style={s.label}>Nama Lengkap</Text>
+                    <TextInput
+                      value={namaDaftar}
+                      onChangeText={setNamaDaftar}
+                      placeholder="Nama kamu"
+                      placeholderTextColor="#94a3b8"
+                      style={s.input}
+                    />
+                  </View>
+                ) : null}
                 <View>
                   <Text style={s.label}>Email</Text>
                   <TextInput
@@ -629,7 +670,7 @@ export default function HalamanPengaturan() {
                   <TextInput
                     value={passwordLogin}
                     onChangeText={setPasswordLogin}
-                    placeholder="Masukkan password"
+                    placeholder={modeAuth === "daftar" ? "Minimal 6 karakter" : "Masukkan password"}
                     placeholderTextColor="#94a3b8"
                     secureTextEntry
                     style={s.input}
@@ -642,11 +683,15 @@ export default function HalamanPengaturan() {
                     sedangLogin && s.disabledBtn,
                     pressed && s.pressed,
                   ]}
-                  onPress={masukDenganEmail}
+                  onPress={modeAuth === "daftar" ? daftarDenganEmail : masukDenganEmail}
                   disabled={sedangLogin}
                 >
                   <Text style={s.backText}>
-                    {sedangLogin ? "Memproses..." : "Masuk dengan Email"}
+                    {sedangLogin
+                      ? "Memproses..."
+                      : modeAuth === "daftar"
+                      ? "Daftar Akun"
+                      : "Masuk dengan Email"}
                   </Text>
                 </Pressable>
               </View>
