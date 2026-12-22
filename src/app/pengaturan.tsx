@@ -644,6 +644,7 @@ export default function HalamanPengaturan() {
           ) : null}
 
           {/* Navigasi Bagian */}
+          {sesi ? (
           <View style={s.navRow}>
             <Pressable
               style={[s.navPill, menuAktif === "saldo" && s.navPillActive]}
@@ -681,6 +682,8 @@ export default function HalamanPengaturan() {
               </Text>
             </Pressable>
           </View>
+
+          ) : null}
 
           {/* Bagian Saldo Akun */}
           {sesi && menuAktif === "saldo" && (
@@ -845,7 +848,7 @@ export default function HalamanPengaturan() {
           )}
 
           {/* Bagian Profil */}
-          {menuAktif === "profil" && (
+          {sesi && menuAktif === "profil" && (
             <View style={s.card}>
               <Text style={s.cardTitle}>Profil Akun</Text>
               <Text style={s.cardDesc}>
@@ -906,7 +909,7 @@ export default function HalamanPengaturan() {
           )}
 
           {/* Bagian Ganti Sandi */}
-          {menuAktif === "sandi" && (
+          {sesi && menuAktif === "sandi" && (
             <View style={s.card}>
               <Text style={s.cardTitle}>Ganti Sandi</Text>
               <Text style={s.cardDesc}>
