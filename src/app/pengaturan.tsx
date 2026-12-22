@@ -11,6 +11,7 @@ import {
 import { useRouter } from "expo-router";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabase";
+import HalamanAuth from "./auth";
 
 type MenuAkun = "saldo" | "profil" | "sandi" | "bantuan";
 
@@ -63,6 +64,7 @@ export default function HalamanPengaturan() {
   const [passwordLogin, setPasswordLogin] = useState("");
   const [sedangLogin, setSedangLogin] = useState(false);
   const [pesanLogin, setPesanLogin] = useState("");
+  const [setujuSyarat, setSetujuSyarat] = useState(false);
   const [modeAuth, setModeAuth] = useState<"masuk" | "daftar">("masuk");
   const [namaDaftar, setNamaDaftar] = useState("");
   const [peranAktif, setPeranAktif] = useState<"pembeli" | "penjual">("pembeli");
@@ -371,6 +373,11 @@ export default function HalamanPengaturan() {
   };
 
   const masukDenganGoogle = async () => {
+    if (!setujuSyarat) {
+      setPesanLogin("Centang persetujuan syarat & ketentuan terlebih dahulu sebelum masuk atau mendaftar.");
+      return;
+    }
+    
     setSedangLogin(true);
     setPesanLogin("");
     try {
@@ -394,6 +401,11 @@ export default function HalamanPengaturan() {
   };
 
   const masukDenganEmail = async () => {
+    if (!setujuSyarat) {
+      setPesanLogin("Centang persetujuan syarat & ketentuan terlebih dahulu sebelum masuk atau mendaftar.");
+      return;
+    }
+    
     if (!emailLogin.trim() || !passwordLogin) {
       setPesanLogin("Isi email dan password terlebih dahulu.");
       return;
@@ -418,6 +430,11 @@ export default function HalamanPengaturan() {
 
 
   const daftarDenganEmail = async () => {
+    if (!setujuSyarat) {
+      setPesanLogin("Centang persetujuan syarat & ketentuan terlebih dahulu sebelum masuk atau mendaftar.");
+      return;
+    }
+    
     if (!emailLogin.trim() || !passwordLogin) {
       setPesanLogin("Isi email dan password terlebih dahulu.");
       return;
@@ -591,17 +608,8 @@ export default function HalamanPengaturan() {
           </View>
 
           {!sesi && !memuat ? (
-            <View style={s.card}>
-              <Text style={s.cardTitle}>
-                {modeAuth === "daftar" ? "Daftar Akun Nawarin" : "Masuk Akun Nawarin"}
-              </Text>
-              <Text style={s.cardDesc}>
-                {modeAuth === "daftar"
-                  ? "Buat akun baru dengan email & password atau lanjut lewat Google."
-                  : "Masuk dengan akun Google atau email & password agar saldo dan peran tersimpan ke akunmu."}
-              </Text>
-
-              <View style={[s.navRow, { marginTop: 8, marginBottom: 10 }]}>
+            <View style={{ gap: 10 }}>
+              <View style={[s.navRow, { marginBottom: 0 }]}>
                 <Pressable
                   style={[s.navPill, modeAuth === "masuk" && s.navPillActive]}
                   onPress={() => {
@@ -626,81 +634,12 @@ export default function HalamanPengaturan() {
                 </Pressable>
               </View>
 
-              <Pressable
-                style={({ pressed }) => [
-                  s.primaryBtn,
-                  sedangLogin && s.disabledBtn,
-                  pressed && s.pressed,
-                ]}
-                onPress={masukDenganGoogle}
-                disabled={sedangLogin}
-              >
-                <Text style={s.primaryBtnText}>
-                  {sedangLogin ? "Mengalihkan..." : "Masuk dengan Google"}
-                </Text>
-              </Pressable>
-
-              <View style={{ marginTop: 14, gap: 10 }}>
-                {modeAuth === "daftar" ? (
-                  <View>
-                    <Text style={s.label}>Nama Lengkap</Text>
-                    <TextInput
-                      value={namaDaftar}
-                      onChangeText={setNamaDaftar}
-                      placeholder="Nama kamu"
-                      placeholderTextColor="#94a3b8"
-                      style={s.input}
-                    />
-                  </View>
-                ) : null}
-                <View>
-                  <Text style={s.label}>Email</Text>
-                  <TextInput
-                    value={emailLogin}
-                    onChangeText={setEmailLogin}
-                    placeholder="nama@gmail.com"
-                    placeholderTextColor="#94a3b8"
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    style={s.input}
-                  />
-                </View>
-                <View>
-                  <Text style={s.label}>Password</Text>
-                  <TextInput
-                    value={passwordLogin}
-                    onChangeText={setPasswordLogin}
-                    placeholder={modeAuth === "daftar" ? "Minimal 6 karakter" : "Masukkan password"}
-                    placeholderTextColor="#94a3b8"
-                    secureTextEntry
-                    style={s.input}
-                  />
-                </View>
-                <Pressable
-                  style={({ pressed }) => [
-                    s.backBtn,
-                    { justifyContent: "center", paddingVertical: 10 },
-                    sedangLogin && s.disabledBtn,
-                    pressed && s.pressed,
-                  ]}
-                  onPress={modeAuth === "daftar" ? daftarDenganEmail : masukDenganEmail}
-                  disabled={sedangLogin}
-                >
-                  <Text style={s.backText}>
-                    {sedangLogin
-                      ? "Memproses..."
-                      : modeAuth === "daftar"
-                      ? "Daftar Akun"
-                      : "Masuk dengan Email"}
-                  </Text>
-                </Pressable>
-              </View>
-
-              {pesanLogin ? (
-                <View style={[s.noticeBox, { marginTop: 12, marginBottom: 0 }]}>
-                  <Text style={s.noticeText}>{pesanLogin}</Text>
-                </View>
-              ) : null}
+              <HalamanAuth
+                modeAwal={modeAuth}
+                onMasukBerhasil={() => {
+                  setPesanLogin("");
+                }}
+              />
             </View>
           ) : null}
 
